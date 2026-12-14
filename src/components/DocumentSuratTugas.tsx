@@ -484,15 +484,39 @@ export default function DocumentSuratTugas({ travel, employees }: DocumentSuratT
                 .flex { display: flex !important; }
                 .flex-col { flex-direction: column !important; }
                 .items-start { align-items: flex-start !important; }
+                .items-center { align-items: center !important; }
+                .items-end { align-items: flex-end !important; }
+                .justify-center { justify-content: center !important; }
+                .justify-end { justify-content: flex-end !important; }
                 .self-start { align-self: flex-start !important; }
+                .self-end { align-self: flex-end !important; }
                 .shrink-0 { flex-shrink: 0 !important; }
                 .flex-1 { flex: 1 1 0% !important; min-width: 0 !important; }
+                .text-left { text-align: left !important; }
+                .ml-auto { margin-left: auto !important; }
+                .clear-both { clear: both !important; }
+                .m-0 { margin: 0 !important; }
+                .mt-0\.5 { margin-top: 2px !important; }
+                .mt-1 { margin-top: 4px !important; }
+                .mt-2 { margin-top: 8px !important; }
+                .mt-6 { margin-top: 24px !important; }
+                .mb-1\.5 { margin-bottom: 6px !important; }
+                .my-1\.5 { margin-top: 6px !important; margin-bottom: 6px !important; }
+                .py-0\.5 { padding-top: 2px !important; padding-bottom: 2px !important; }
+                .pr-1 { padding-right: 4px !important; }
+                .px-2 { padding-left: 8px !important; padding-right: 8px !important; }
+                .pb-1 { padding-bottom: 4px !important; }
+                .leading-tight { line-height: 1.25 !important; }
                 .w-6 { width: 24px !important; min-width: 24px !important; }
                 .w-20 { width: 80px !important; min-width: 80px !important; }
                 .w-36 { width: 135px !important; min-width: 135px !important; }
                 .w-4 { width: 16px !important; min-width: 16px !important; }
                 .w-5 { width: 20px !important; min-width: 20px !important; }
+                .w-64 { width: 256px !important; }
+                .w-72 { width: 288px !important; }
                 .w-full { width: 100% !important; }
+                .border-none { border: none !important; }
+                .border-b { border-bottom: 1px solid #000 !important; }
                 .space-y-1 > * + * { margin-top: 4px !important; }
                 .space-y-2 > * + * { margin-top: 8px !important; }
 
@@ -563,8 +587,9 @@ export default function DocumentSuratTugas({ travel, employees }: DocumentSuratT
                 /* Signature block */
                 .sig-container {
                   margin-top: 18px;
-                  float: right;
-                  width: 270px;
+                  margin-left: auto !important;
+                  align-self: flex-end !important;
+                  width: 280px;
                   font-size: ${docFontSize};
                   font-family: ${fontCssFamily};
                   text-align: left;
@@ -1719,8 +1744,8 @@ export default function DocumentSuratTugas({ travel, employees }: DocumentSuratT
               </div>
 
               {/* SIGNATURE BLOCK */}
-              <div className="mt-6 md:mt-8 flex flex-col items-end break-inside-avoid">
-                <div className="sig-container w-64 text-xs md:text-sm text-slate-900 text-left">
+              <div className="mt-6 md:mt-8 flex flex-col items-end break-inside-avoid" style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', width: '100%' }}>
+                <div className="sig-container w-64 text-xs md:text-sm text-slate-900 text-left" style={{ marginLeft: 'auto' }}>
                   <p className="m-0 text-left">Dikeluarkan di : Tabalong</p>
                   <p className="m-0 text-left border-b border-black pb-1">Pada Tanggal : {formatIndoDate(travel.taskLetterDate)}</p>
                   
@@ -1809,8 +1834,8 @@ export default function DocumentSuratTugas({ travel, employees }: DocumentSuratT
               </div>
 
               {/* SIGNATURE BLOCK (SESUAI CONTOH KANAN RATA KIRI) */}
-              <div className="mt-6 md:mt-8 flex flex-col items-end break-inside-avoid">
-                <div className="sig-container w-72 text-xs md:text-sm text-black text-left">
+              <div className="mt-6 md:mt-8 flex flex-col items-end break-inside-avoid" style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', width: '100%' }}>
+                <div className="sig-container w-72 text-xs md:text-sm text-black text-left" style={{ marginLeft: 'auto' }}>
                   <table className="border-none border-collapse mb-1.5 text-xs md:text-sm w-full text-left" style={{ fontFamily: 'inherit' }}>
                     <tbody>
                       <tr>
