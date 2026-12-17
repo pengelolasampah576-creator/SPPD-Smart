@@ -11,6 +11,8 @@ import DocumentSPD from "./components/DocumentSPD";
 import LoginPortal from "./components/LoginPortal";
 import DocumentTelaahStaf from "./components/DocumentTelaahStaf";
 import DocumentHonorarium from "./components/DocumentHonorarium";
+import DocumentKwitansi from "./components/DocumentKwitansi";
+import DocumentDokumentasi from "./components/DocumentDokumentasi";
 import VortexBridging from "./components/VortexBridging";
 import { formatProperName } from "./utils/formatters";
 
@@ -33,7 +35,9 @@ import {
   BookOpen,
   Trash2,
   Edit,
-  ArrowRightLeft
+  ArrowRightLeft,
+  Receipt,
+  Camera
 } from "lucide-react";
 
 export default function App() {
@@ -76,7 +80,7 @@ export default function App() {
   const [selectedTravelId, setSelectedTravelId] = useState<string | null>(null);
   
   // Document Sub-tab state
-  const [activeDocTab, setActiveDocTab] = useState<"nota" | "tugas" | "spd" | "honor">("nota");
+  const [activeDocTab, setActiveDocTab] = useState<"nota" | "tugas" | "spd" | "honor" | "kwitansi" | "dokumentasi">("nota");
 
   // Form toggles
   const [isCreatingTravel, setIsCreatingTravel] = useState(false);
@@ -860,6 +864,28 @@ export default function App() {
                   <FileText className="w-4 h-4" />
                   4. Tanda Terima (Terlampir)
                 </button>
+                <button
+                  onClick={() => setActiveDocTab("kwitansi")}
+                  className={`flex-1 py-3 px-4 rounded-xl text-xs font-bold transition flex items-center justify-center gap-2 cursor-pointer min-w-[120px] ${
+                    activeDocTab === "kwitansi"
+                      ? "bg-blue-600 text-white shadow-xs"
+                      : "text-slate-600 hover:bg-white/40"
+                  }`}
+                >
+                  <Receipt className="w-4 h-4" />
+                  5. Kwitansi (Lampiran 1)
+                </button>
+                <button
+                  onClick={() => setActiveDocTab("dokumentasi")}
+                  className={`flex-1 py-3 px-4 rounded-xl text-xs font-bold transition flex items-center justify-center gap-2 cursor-pointer min-w-[120px] ${
+                    activeDocTab === "dokumentasi"
+                      ? "bg-blue-600 text-white shadow-xs"
+                      : "text-slate-600 hover:bg-white/40"
+                  }`}
+                >
+                  <Camera className="w-4 h-4" />
+                  6. Foto Dokumentasi (Lampiran 2)
+                </button>
               </div>
 
               {/* RENDERING DOCUMENTS */}
@@ -892,6 +918,19 @@ export default function App() {
                     key={`honor-${selectedTravelObj.id}`}
                     travel={selectedTravelObj}
                     employees={employees}
+                  />
+                )}
+                {activeDocTab === "kwitansi" && (
+                  <DocumentKwitansi
+                    key={`kwitansi-${selectedTravelObj.id}`}
+                    travel={selectedTravelObj}
+                    employees={employees}
+                  />
+                )}
+                {activeDocTab === "dokumentasi" && (
+                  <DocumentDokumentasi
+                    key={`dokumentasi-${selectedTravelObj.id}`}
+                    travel={selectedTravelObj}
                   />
                 )}
               </div>

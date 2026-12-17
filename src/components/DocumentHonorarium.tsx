@@ -462,6 +462,7 @@ export default function DocumentHonorarium({ travel, employees }: DocumentHonora
   useEffect(() => {
     if (!travel.id) return;
     const cacheKey = `sppd_doc_honorarium_cache_${travel.id}`;
+    const calculatedTotal = participants.reduce((sum, p) => p.isActive ? sum + (p.frequency * p.rate) : sum, 0);
     const data = {
       subActivityText,
       locationDate,
@@ -472,6 +473,7 @@ export default function DocumentHonorarium({ travel, employees }: DocumentHonora
       pptkNip,
       pptkTitle,
       participants,
+      totalReceivedSum: calculatedTotal,
       calendarYear,
       calendarMonth,
       docFontFamily,
