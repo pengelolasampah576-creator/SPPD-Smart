@@ -35,7 +35,9 @@ export default function VortexBridging({ travels, employees, onUpdateTravels }: 
   const [selectedTravelId, setSelectedTravelId] = useState<string>("");
   const [activeSubTab, setActiveSubTab] = useState<"outbound" | "inbound">("outbound");
   const [copied, setCopied] = useState(false);
+  const [copiedUrl, setCopiedUrl] = useState(false);
   const [syncStatus, setSyncStatus] = useState<"idle" | "sending" | "success" | "error">("idle");
+  const [handshakeState, setHandshakeState] = useState<"waiting" | "ready" | "acked">("waiting");
   const [vortexUrl, setVortexUrl] = useState("https://vortex-perdin.vercel.app");
   
   // Custom parameter mapping keys to support any pre-fill configuration on Vortex Perdin
@@ -50,11 +52,12 @@ export default function VortexBridging({ travels, employees, onUpdateTravels }: 
   const [simulationStatus, setSimulationStatus] = useState<"idle" | "success">("idle");
   const [integrationLogs, setIntegrationLogs] = useState<string[]>([
     "System Initialized: Bridging channel open.",
-    "Ready to send/receive cross-origin postMessage requests."
+    "Ready to send/receive cross-origin postMessage requests & handshakes."
   ]);
 
-  // Reference for iframe
+  // Reference for iframe & opened tab
   const iframeRef = useRef<HTMLIFrameElement>(null);
+  const popupRef = useRef<Window | null>(null);
 
   // Add system logs helper
   const addLog = (message: string) => {
@@ -92,43 +95,23 @@ export default function VortexBridging({ travels, employees, onUpdateTravels }: 
     }
   }, [selectedTravelId]);
 
-  // 1. Cross-Origin message listener (REAL Two-Way Integration Setup!)
+  // Reset handshake indicator when travel or URL changes
   useEffect(() => {
-    const handleIncomingMessage = (event: MessageEvent) => {
-      // In production, we can restrict origins if needed: if (event.origin !== "https://vortex-perdin.vercel.app") return;
-      if (event.data && event.data.source === "vortex-perdin" && event.data.type === "VORTEX_SAVE_BUDGET") {
-        const { travelId, expenses } = event.data as { travelId: string; expenses: TravelExpense[] };
-        addLog(`Received real postMessage callback from Vortex Perdin for travel ID: ${travelId}`);
-        
-        if (onUpdateTravels) {
-          const updatedTravels = travels.map(t => {
-            if (t.id === travelId || t.notaNumber === travelId) {
-              return {
-                ...t,
-                expenses: expenses,
-              };
-            }
-            return t;
-          });
-          onUpdateTravels(updatedTravels);
-          addLog(`Successfully updated budget database via real postMessage! Realisasi Anggaran updated.`);
-          setSimulationStatus("success");
-          setTimeout(() => setSimulationStatus("idle"), 4000);
-        }
-      }
-    };
+    setHandshakeState("waiting");
+  }, [selectedTravelId, vortexUrl]);
 
-    window.addEventListener("message", handleIncomingMessage);
-    return () => window.removeEventListener("message", handleIncomingMessage);
-  }, [travels, onUpdateTravels]);
-
-  // Get active participants' names
-  const participantNames = selectedTravel
+  // Get active participants' names and NIPs
+  const selectedParticipants = selectedTravel
     ? selectedTravel.employeeIds
-        .map(id => employees.find(e => e.id === id)?.name)
-        .filter(Boolean)
-        .join(", ")
-    : "";
+        .map(id => employees.find(e => e.id === id))
+        .filter((e): e is Employee => Boolean(e))
+    : [];
+
+  const participantNames = selectedParticipants.map(e => e.name).join(", ");
+  const participantNips = selectedParticipants
+    .map(e => e.nip)
+    .filter(nip => nip && nip !== "-")
+    .join(", ");
 
   // Format dates elegantly
   const formatIndoDate = (dateStr: string) => {
@@ -155,6 +138,115 @@ export default function VortexBridging({ travels, employees, onUpdateTravels }: 
 
   const travelThemeText = selectedTravel ? selectedTravel.purpose : "";
 
+  const stDateFormatted = selectedTravel ? formatIndoDate(selectedTravel.taskLetterDate) : "";
+  const spdNumberFormatted = selectedTravel?.spdNumberPrefix
+    ? (selectedTravel.spdNumberPrefix.match(/\/\d+$/) ? selectedTravel.spdNumberPrefix : `${selectedTravel.spdNumberPrefix}/01`)
+    : "";
+  const spdDateFormatted = selectedTravel ? formatIndoDate(selectedTravel.taskLetterDate) : "";
+  const notaDateFormatted = selectedTravel ? formatIndoDate(selectedTravel.notaDate) : "";
+  const dasarTextFormatted = selectedTravel
+    ? `Nota Dinas Inspektorat Daerah Kabupaten Tabalong Nomor ${selectedTravel.notaNumber} tanggal ${notaDateFormatted}`
+    : "";
+
+  // Build full postMessage sync payload
+  const buildSyncPayload = () => {
+    if (!selectedTravel) return null;
+    return {
+      source: "sppd-smart",
+      type: "vortex_perdin_sync",
+      data: {
+        travelId: selectedTravel.id,
+        employees: participantNames,
+        nips: participantNips,
+        participants: selectedParticipants.map(emp => ({
+          name: emp.name,
+          nip: emp.nip,
+          jabatan: emp.jabatan,
+          pangkat: emp.pangkat
+        })),
+        dates: travelDatesText,
+        departureDate: selectedTravel.departureDate,
+        returnDate: selectedTravel.returnDate,
+        departureDateIndo: formatIndoDate(selectedTravel.departureDate),
+        returnDateIndo: formatIndoDate(selectedTravel.returnDate),
+        customDates: selectedTravel.customDates || [],
+        theme: travelThemeText,
+        destination: selectedTravel.destination,
+        departurePlace: selectedTravel.departurePlace,
+        budgetCode: selectedTravel.budgetCode,
+        budgetSource: selectedTravel.budgetSource,
+        notaNumber: selectedTravel.notaNumber,
+        notaDate: notaDateFormatted,
+        taskLetterNumber: selectedTravel.taskLetterNumber,
+        taskLetterDate: stDateFormatted,
+        st: selectedTravel.taskLetterNumber,
+        stDate: stDateFormatted,
+        spd: spdNumberFormatted,
+        spdNumber: spdNumberFormatted,
+        spdDate: spdDateFormatted,
+        dasar: dasarTextFormatted
+      }
+    };
+  };
+
+  // 1. Cross-Origin message listener (REAL Two-Way Integration & Handshake Setup!)
+  useEffect(() => {
+    const handleIncomingMessage = (event: MessageEvent) => {
+      if (!event.data || typeof event.data !== "object") return;
+      const msgType = event.data.type;
+
+      // Handshake Step 1: Vortex Perdin announces it is ready
+      if (msgType === "vortex_perdin_ready") {
+        setHandshakeState("ready");
+        addLog("Handshake: Received 'vortex_perdin_ready' from Vortex Perdin.");
+        const payload = buildSyncPayload();
+        if (payload) {
+          const targetWindow = (event.source as Window | null) || iframeRef.current?.contentWindow || popupRef.current;
+          if (targetWindow && typeof targetWindow.postMessage === "function") {
+            targetWindow.postMessage(payload, "*");
+            setSyncStatus("sending");
+            addLog("Handshake: Auto-dispatched 'vortex_perdin_sync' payload (Pegawai/NIP, Tanggal, Tema, ST, SPD, Dasar).");
+          }
+        }
+        return;
+      }
+
+      // Handshake Step 2: Vortex Perdin confirms receipt and auto-fill
+      if (msgType === "vortex_perdin_ack") {
+        setHandshakeState("acked");
+        setSyncStatus("success");
+        addLog("Handshake Confirmed: Received 'vortex_perdin_ack' — Form SPJ Vortex Perdin terisi otomatis!");
+        setTimeout(() => setSyncStatus("idle"), 4000);
+        return;
+      }
+
+      // Inbound Budget Save Callback
+      if (event.data.source === "vortex-perdin" && msgType === "VORTEX_SAVE_BUDGET") {
+        const { travelId, expenses } = event.data as { travelId: string; expenses: TravelExpense[] };
+        addLog(`Received real postMessage callback from Vortex Perdin for travel ID: ${travelId}`);
+        
+        if (onUpdateTravels) {
+          const updatedTravels = travels.map(t => {
+            if (t.id === travelId || t.notaNumber === travelId) {
+              return {
+                ...t,
+                expenses: expenses,
+              };
+            }
+            return t;
+          });
+          onUpdateTravels(updatedTravels);
+          addLog(`Successfully updated budget database via real postMessage! Realisasi Anggaran updated.`);
+          setSimulationStatus("success");
+          setTimeout(() => setSimulationStatus("idle"), 4000);
+        }
+      }
+    };
+
+    window.addEventListener("message", handleIncomingMessage);
+    return () => window.removeEventListener("message", handleIncomingMessage);
+  }, [travels, onUpdateTravels, selectedTravelId, participantNames, participantNips, travelDatesText, travelThemeText]);
+
   // Helper to calculate days & nights
   const calculateDays = (start: string, end: string) => {
     if (!start || !end) return 1;
@@ -180,26 +272,41 @@ export default function VortexBridging({ travels, employees, onUpdateTravels }: 
   const getBridgingUrl = () => {
     if (!selectedTravel) return vortexUrl;
     
+    const cleanBaseUrl = vortexUrl.trim().replace(/\/+$/, "");
     const params = new URLSearchParams();
-    params.set(paramKeyNames, participantNames);
-    params.set(paramKeyDates, travelDatesText);
-    params.set(paramKeyTheme, travelThemeText);
+    params.set(paramKeyNames || "nama", participantNames);
+    if (participantNips) params.set("nip", participantNips);
+    params.set(paramKeyDates || "tanggal", travelDatesText);
+    params.set(paramKeyTheme || "tema", travelThemeText);
     
-    // Add extra administrative helpers
+    // Administrative & document references (ST, SPD, Dasar, Nota, Dates)
     params.set("source", "sppd-smart");
     if (selectedTravel.destination) params.set("tujuan", selectedTravel.destination);
+    if (selectedTravel.departurePlace) params.set("tempat_berangkat", selectedTravel.departurePlace);
     if (selectedTravel.budgetCode) params.set("anggaran", selectedTravel.budgetCode);
     if (selectedTravel.id) params.set("travel_id", selectedTravel.id);
 
-    return `${vortexUrl}?${params.toString()}`;
+    if (selectedTravel.taskLetterNumber) params.set("st", selectedTravel.taskLetterNumber);
+    if (stDateFormatted && stDateFormatted !== "-") params.set("tanggal_st", stDateFormatted);
+    if (spdNumberFormatted) params.set("spd", spdNumberFormatted);
+    if (spdDateFormatted && spdDateFormatted !== "-") params.set("tanggal_spd", spdDateFormatted);
+    if (dasarTextFormatted) params.set("dasar", dasarTextFormatted);
+    if (selectedTravel.notaNumber) params.set("nota", selectedTravel.notaNumber);
+    if (notaDateFormatted && notaDateFormatted !== "-") params.set("tanggal_nota", notaDateFormatted);
+    if (selectedTravel.departureDate) params.set("tgl_berangkat", selectedTravel.departureDate);
+    if (selectedTravel.returnDate) params.set("tgl_kembali", selectedTravel.returnDate);
+
+    return `${cleanBaseUrl}?${params.toString()}`;
   };
 
-  // Handle opening Vortex with parameters pre-filled
+  // Handle opening Vortex with parameters pre-filled (keep window.opener active for tab handshake)
   const handleOpenVortex = () => {
     if (!selectedTravel) return;
     const url = getBridgingUrl();
-    window.open(url, "_blank", "noopener,noreferrer");
-    addLog(`Opened Vortex Perdin outbound window: ${url.substring(0, 60)}...`);
+    const popup = window.open(url, "_blank");
+    popupRef.current = popup;
+    setHandshakeState("waiting");
+    addLog(`Opened Vortex Perdin outbound window (with window.opener handshake): ${url.substring(0, 70)}...`);
   };
 
   // Copy structured payload
@@ -207,9 +314,15 @@ export default function VortexBridging({ travels, employees, onUpdateTravels }: 
     if (!selectedTravel) return;
     const text = `=== DATA INTEGRASI SPPD SMART ===
 Nama Pegawai    : ${participantNames}
+NIP Pegawai     : ${participantNips || "-"}
 Tanggal Kegiatan: ${travelDatesText}
 Tema Kegiatan   : ${travelThemeText}
 Tujuan          : ${selectedTravel.destination}
+Nomor ST        : ${selectedTravel.taskLetterNumber}
+Tanggal ST      : ${stDateFormatted}
+Nomor SPD       : ${spdNumberFormatted}
+Tanggal SPD     : ${spdDateFormatted}
+Dasar           : ${dasarTextFormatted}
 Kode Anggaran   : ${selectedTravel.budgetCode}
 =================================`;
 
@@ -220,38 +333,46 @@ Kode Anggaran   : ${selectedTravel.budgetCode}
     });
   };
 
-  // Real-time postMessage dispatch to the embedded Vortex iframe
+  // Copy Bridging URL directly for Vortex "SPPD Smart" URL paste modal
+  const handleCopySyncUrl = () => {
+    if (!selectedTravel) return;
+    const url = getBridgingUrl();
+    navigator.clipboard.writeText(url).then(() => {
+      setCopiedUrl(true);
+      setTimeout(() => setCopiedUrl(false), 2000);
+      addLog(`Copied Vortex sync URL to clipboard.`);
+    });
+  };
+
+  // Real-time postMessage dispatch to the embedded Vortex iframe (and popup tab if open)
   const handlePostMessageSync = () => {
     if (!selectedTravel) return;
+    const payload = buildSyncPayload();
+    if (!payload) return;
+
     setSyncStatus("sending");
-    addLog(`Initiating postMessage transfer to iframe [${vortexUrl}]`);
+    addLog(`Initiating postMessage transfer (vortex_perdin_sync) to [${vortexUrl}]`);
 
     setTimeout(() => {
       try {
+        let sentCount = 0;
         const iframe = iframeRef.current;
         if (iframe && iframe.contentWindow) {
-          const payload = {
-            source: "sppd-smart",
-            type: "vortex_perdin_sync",
-            data: {
-              employees: participantNames,
-              dates: travelDatesText,
-              theme: travelThemeText,
-              destination: selectedTravel.destination,
-              budgetCode: selectedTravel.budgetCode,
-              notaNumber: selectedTravel.notaNumber,
-              taskLetterNumber: selectedTravel.taskLetterNumber
-            }
-          };
-
-          // Post to iframe
           iframe.contentWindow.postMessage(payload, "*");
+          sentCount++;
+        }
+        if (popupRef.current && !popupRef.current.closed) {
+          popupRef.current.postMessage(payload, "*");
+          sentCount++;
+        }
+
+        if (sentCount > 0) {
           setSyncStatus("success");
-          addLog("postMessage dispatch successfully transmitted. Handshake verified.");
+          addLog("postMessage 'vortex_perdin_sync' transmitted. Menunggu konfirmasi vortex_perdin_ack...");
           setTimeout(() => setSyncStatus("idle"), 3000);
         } else {
           setSyncStatus("error");
-          addLog("postMessage dispatch failed: Iframe contents unreachable or closed.");
+          addLog("postMessage dispatch failed: Iframe/tab contents unreachable or closed.");
           setTimeout(() => setSyncStatus("idle"), 3000);
         }
       } catch (err) {
@@ -259,7 +380,7 @@ Kode Anggaran   : ${selectedTravel.budgetCode}
         addLog(`postMessage crash: ${err}`);
         setTimeout(() => setSyncStatus("idle"), 3000);
       }
-    }, 800);
+    }, 350);
   };
 
   // Save the simulated Vortex Perdin "Save Event"
@@ -305,27 +426,38 @@ Kode Anggaran   : ${selectedTravel.budgetCode}
     if (!selectedTravel) return;
     const payload = {
       appSource: "SPPD Smart Inspektorat",
-      version: "1.2",
+      version: "1.3",
       integrationTarget: "Vortex Perdin",
       timestamp: new Date().toISOString(),
       payload: {
-        employees: selectedTravel.employeeIds.map(id => {
-          const emp = employees.find(e => e.id === id);
-          return {
-            name: emp?.name || "",
-            nip: emp?.nip || "",
-            jabatan: emp?.jabatan || "",
-            pangkat: emp?.pangkat || ""
-          };
-        }),
+        travelId: selectedTravel.id,
+        employees: selectedParticipants.map(emp => ({
+          name: emp.name,
+          nip: emp.nip,
+          jabatan: emp.jabatan,
+          pangkat: emp.pangkat
+        })),
+        nips: participantNips,
         departureDate: selectedTravel.departureDate,
         returnDate: selectedTravel.returnDate,
+        departureDateIndo: formatIndoDate(selectedTravel.departureDate),
+        returnDateIndo: formatIndoDate(selectedTravel.returnDate),
         customDates: selectedTravel.customDates || [],
         datesFormatted: travelDatesText,
         theme: travelThemeText,
         destination: selectedTravel.destination,
+        departurePlace: selectedTravel.departurePlace,
         budgetCode: selectedTravel.budgetCode,
-        budgetSource: selectedTravel.budgetSource
+        budgetSource: selectedTravel.budgetSource,
+        notaNumber: selectedTravel.notaNumber,
+        notaDate: notaDateFormatted,
+        taskLetterNumber: selectedTravel.taskLetterNumber,
+        taskLetterDate: stDateFormatted,
+        st: selectedTravel.taskLetterNumber,
+        stDate: stDateFormatted,
+        spd: spdNumberFormatted,
+        spdDate: spdDateFormatted,
+        dasar: dasarTextFormatted
       }
     };
 
@@ -560,10 +692,11 @@ Kode Anggaran   : ${selectedTravel.budgetCode}
                     Buka & Isi Otomatis di Vortex Perdin
                   </button>
 
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className="grid grid-cols-3 gap-2">
                     <button
                       onClick={handleCopyPayload}
                       className="bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs py-2.5 rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer"
+                      title="Salin ringkasan teks untuk ditempel di tombol SPPD Smart pada Vortex Perdin"
                     >
                       {copied ? (
                         <>
@@ -579,11 +712,30 @@ Kode Anggaran   : ${selectedTravel.budgetCode}
                     </button>
 
                     <button
+                      onClick={handleCopySyncUrl}
+                      className="bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs py-2.5 rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer"
+                      title="Salin URL sinkronisasi untuk ditempel di tombol SPPD Smart pada Vortex Perdin"
+                    >
+                      {copiedUrl ? (
+                        <>
+                          <Check className="w-3.5 h-3.5 text-emerald-600" />
+                          <span className="text-emerald-600">Tersalin!</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3.5 h-3.5 text-indigo-600" />
+                          <span>Salin URL</span>
+                        </>
+                      )}
+                    </button>
+
+                    <button
                       onClick={handleDownloadJson}
                       className="bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs py-2.5 rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer"
+                      title="Unduh file JSON untuk diunggah ke tombol SPPD Smart / tab Riwayat Vortex Perdin"
                     >
                       <Download className="w-3.5 h-3.5" />
-                      <span>Download JSON</span>
+                      <span>JSON</span>
                     </button>
                   </div>
                 </div>
@@ -597,10 +749,13 @@ Kode Anggaran   : ${selectedTravel.budgetCode}
                 Bagaimana Jembatan ini Bekerja?
               </h4>
               <p>
-                Modul ini mengemas inputan <b>Pegawai</b>, <b>Tanggal</b>, dan <b>Tema</b> yang anda kelola di SPPD Smart ke dalam string terenkripsi aman di URL Query. Saat tab Vortex Perdin terbuka, datanya langsung terdeteksi dan diisi otomatis.
+                Modul ini mengirim <b>Pegawai + NIP</b>, <b>Tanggal</b>, <b>Tema</b>, <b>Tujuan</b>, serta referensi <b>ST, SPD, dan Dasar</b> melalui URL Query &amp; handshake <code className="bg-slate-200/70 px-1 rounded">postMessage</code> (<code className="bg-slate-200/70 px-1 rounded">vortex_perdin_ready</code> / <code className="bg-slate-200/70 px-1 rounded">vortex_perdin_ack</code>).
+              </p>
+              <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200/80 rounded-lg p-2">
+                <b>Info Deploy:</b> Pastikan versi terbaru Vortex Perdin yang mendukung sinkronisasi SPPD Smart sudah di-deploy ke <b>{vortexUrl}</b> (atau ubah URL target di <i>Konfigurasi Jembatan</i>).
               </p>
               <p className="font-medium text-blue-600 mt-1">
-                ✓ Tidak perlu mengetik ulang | ✓ Bebas Typo | ✓ Menghemat waktu administrasi dinas.
+                ✓ Cocokkan Database Pegawai Otomatis | ✓ Bebas Typo | ✓ Bisa Impor via Teks / URL / JSON.
               </p>
             </div>
 
@@ -646,14 +801,16 @@ Kode Anggaran   : ${selectedTravel.budgetCode}
               </div>
 
               {/* SYNC NOTIFICATION BANNER */}
-              {syncStatus === "success" && (
-                <div className="bg-emerald-50 text-emerald-850 p-3.5 border border-emerald-200 rounded-xl text-xs space-y-1 animate-bounce">
+              {(syncStatus === "success" || handshakeState === "acked") && (
+                <div className="bg-emerald-50 text-emerald-850 p-3.5 border border-emerald-200 rounded-xl text-xs space-y-1">
                   <p className="font-bold flex items-center gap-1">
                     <Check className="w-4 h-4 text-emerald-600" />
-                    SINKRONISASI SUKSES!
+                    {handshakeState === "acked"
+                      ? "HANDSHAKE TERKONFIRMASI (vortex_perdin_ack)!"
+                      : "DATA SINKRONISASI TERKIRIM!"}
                   </p>
                   <p className="text-emerald-705">
-                    Data <b>Pegawai: {participantNames.substring(0, 30)}...</b>, <b>Tanggal: {travelDatesText}</b>, dan <b>Tema: {travelThemeText.substring(0, 30)}...</b> telah dikirim langsung ke frame Vortex Perdin.
+                    Data <b>Pegawai: {participantNames.substring(0, 35)}{participantNames.length > 35 ? "..." : ""}</b>, <b>Tanggal: {travelDatesText}</b>, <b>ST/SPD</b>, dan <b>Tema</b> telah dikirim ke Vortex Perdin.
                   </p>
                 </div>
               )}
@@ -664,23 +821,50 @@ Kode Anggaran   : ${selectedTravel.budgetCode}
                   id="vortex-iframe"
                   ref={iframeRef}
                   src={getBridgingUrl()}
+                  onLoad={() => {
+                    const payload = buildSyncPayload();
+                    if (payload && iframeRef.current?.contentWindow) {
+                      setTimeout(() => {
+                        iframeRef.current?.contentWindow?.postMessage(payload, "*");
+                        addLog("Iframe loaded: Auto-sent initial 'vortex_perdin_sync' payload.");
+                      }, 350);
+                    }
+                  }}
                   title="Vortex Perdin Embedded Workspace"
                   className="w-full h-full border-0 absolute inset-0"
                   sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
                 ></iframe>
                 
                 {/* Subtle top indicator bar */}
-                <div className="absolute top-0 inset-x-0 bg-slate-950/80 text-[10px] text-white/90 px-3 py-1.5 flex justify-between items-center z-10 pointer-events-none font-mono">
-                  <span className="flex items-center gap-1">
-                    <span className="w-2 h-2 bg-emerald-500 rounded-full animate-pulse"></span>
-                    SAMBUNGAN AKTIF: {vortexUrl}
+                <div className="absolute top-0 inset-x-0 bg-slate-950/85 text-[10px] text-white/90 px-3 py-1.5 flex flex-wrap justify-between items-center gap-2 z-10 pointer-events-none font-mono">
+                  <span className="flex items-center gap-1.5">
+                    <span className={`w-2 h-2 rounded-full animate-pulse ${
+                      handshakeState === "acked"
+                        ? "bg-emerald-400"
+                        : handshakeState === "ready"
+                          ? "bg-sky-400"
+                          : "bg-amber-400"
+                    }`}></span>
+                    SAMBUNGAN: {vortexUrl}
                   </span>
-                  <span>Bridged via URL Query & Iframe PostMessage</span>
+                  <span className={
+                    handshakeState === "acked"
+                      ? "text-emerald-300 font-semibold"
+                      : handshakeState === "ready"
+                        ? "text-sky-300"
+                        : "text-amber-300"
+                  }>
+                    {handshakeState === "acked"
+                      ? "✓ Handshake Aktif (vortex_perdin_ack)"
+                      : handshakeState === "ready"
+                        ? "↻ Vortex Ready — Mengirim Data..."
+                        : "⏳ Menunggu Handshake Vortex..."}
+                  </span>
                 </div>
               </div>
 
               <p className="text-[11px] text-slate-400 leading-relaxed font-mono text-center">
-                *Catatan: Iframe di atas memuat langsung situs Vortex Perdin asli. Beberapa browser mungkin memerlukan izin popup atau cookies untuk memproses isian data terenkripsi.
+                *Catatan: Jika Vortex di iframe belum terisi otomatis, pastikan pembaruan Vortex Perdin sudah di-deploy ke domain target di atas, atau gunakan tombol <b>Salin Teks / Salin URL / JSON</b> ke tombol <b>SPPD Smart</b> di Vortex.
               </p>
             </div>
 
