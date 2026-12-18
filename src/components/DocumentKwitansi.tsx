@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { Employee, Travel } from "../types";
 import { Printer, Settings, RefreshCw, Eye, FileText, ZoomIn, ZoomOut, X, CheckCircle2, Receipt } from "lucide-react";
-import { formatProperName } from "../utils/formatters";
+import { formatProperName, cleanSentenceSpacing } from "../utils/formatters";
 
 interface DocumentKwitansiProps {
   key?: React.Key;
@@ -134,6 +134,8 @@ export default function DocumentKwitansi({ travel, employees }: DocumentKwitansi
 
   const [docFontFamily, setDocFontFamily] = useState<"Arial" | "Times New Roman">("Arial");
   const [docFontSize, setDocFontSize] = useState<"12pt" | "11pt" | "10pt">("11pt");
+  const [showOuterBorder, setShowOuterBorder] = useState(false);
+  const [untukPembayaranAlign, setUntukPembayaranAlign] = useState<"justify" | "left">("justify");
 
   // Header metadata
   const [tahunAnggaran, setTahunAnggaran] = useState("2026");
@@ -166,7 +168,7 @@ export default function DocumentKwitansi({ travel, employees }: DocumentKwitansi
 
   const [prevTravelId, setPrevTravelId] = useState<string | null>(null);
 
-  const buildDefaultUntukPembayaran = () => {
+  const buildDefaultUntukPembayaran = (overridePrefix?: "biasa" | "dalam_kota", overrideBudgetCode?: string) => {
     const depIndo = formatIndoDate(travel.departureDate);
     const retIndo = formatIndoDate(travel.returnDate);
     let dateText = depIndo;
@@ -183,8 +185,9 @@ export default function DocumentKwitansi({ travel, employees }: DocumentKwitansi
       dateText = `${depIndo} s.d ${retIndo}`;
     }
 
+    const codeNormalized = (overrideBudgetCode || kodeRekening || travel.budgetCode || "").trim();
     const destLower = (travel.destination || "").toLowerCase();
-    const isDalamKota =
+    const isDalamKotaByDest =
       destLower.includes("tabalong") ||
       destLower.includes("tanjung") ||
       destLower.includes("dalam kota") ||
@@ -192,8 +195,49 @@ export default function DocumentKwitansi({ travel, employees }: DocumentKwitansi
       destLower.includes("mabu'un") ||
       destLower.includes("kelua") ||
       destLower.includes("haruai");
-    const jenisPerjadin = isDalamKota ? "Belanja Perjalanan Dinas Dalam Kota" : "Belanja Perjalanan Dinas";
-    return `${jenisPerjadin} dalam rangka ${travel.purpose} pada tanggal ${dateText}`;
+
+    let isDalamKota = isDalamKotaByDest;
+    if (overridePrefix === "biasa") {
+      isDalamKota = false;
+    } else if (overridePrefix === "dalam_kota") {
+      isDalamKota = true;
+    } else if (codeNormalized.endsWith("00001") || codeNormalized.endsWith(".0001")) {
+      isDalamKota = false;
+    } else if (codeNormalized.endsWith("00003") || codeNormalized.endsWith(".0003")) {
+      isDalamKota = true;
+    }
+
+    const jenisPrefix = isDalamKota
+      ? "Belanja Perjalanan Dinas Dalam Kota"
+      : "Belanja Perjalanan Dinas Biasa";
+
+    let cleanPurpose = cleanSentenceSpacing(travel.purpose || "");
+    cleanPurpose = cleanPurpose.replace(/^Belanja Perjalanan Dinas(?:\s+(?:Biasa|Dalam Kota))?\s*[-–—]?\s*/i, "");
+    cleanPurpose = cleanPurpose.replace(/^dalam rangka\s+/i, "");
+
+    const hasDateClause = /\bpada tanggal\b/i.test(cleanPurpose);
+    return cleanSentenceSpacing(
+      hasDateClause
+        ? `${jenisPrefix}-${cleanPurpose}`
+        : `${jenisPrefix}-${cleanPurpose} pada tanggal ${dateText}`
+    );
+  };
+
+  const renderCleanJustifiedText = (rawText: string) => {
+    const cleaned = cleanSentenceSpacing(rawText);
+    if (!cleaned) return null;
+    const parts = cleaned.split(/(\/|[A-Za-z]-)/g);
+    return parts.map((part, idx) => {
+      if (part === "/" || /^[A-Za-z]-$/.test(part)) {
+        return (
+          <React.Fragment key={idx}>
+            {part}
+            <wbr />
+          </React.Fragment>
+        );
+      }
+      return <React.Fragment key={idx}>{part}</React.Fragment>;
+    });
   };
 
   // Load defaults & sync total from Tanda Terima
@@ -217,7 +261,14 @@ export default function DocumentKwitansi({ travel, employees }: DocumentKwitansi
           if (data.bkUmum !== undefined) setBkUmum(data.bkUmum);
           if (data.bkTanggal !== undefined) setBkTanggal(data.bkTanggal);
           if (data.sudahTerimaDari !== undefined) setSudahTerimaDari(data.sudahTerimaDari);
-          if (data.untukPembayaran !== undefined) setUntukPembayaran(data.untukPembayaran);
+          if (data.untukPembayaran !== undefined) {
+            const isLegacyDefault = /^Belanja Perjalanan Dinas(?:\s+Dalam Kota)?\s+dalam rangka\s+/i.test(data.untukPembayaran);
+            setUntukPembayaran(
+              isLegacyDefault
+                ? buildDefaultUntukPembayaran(undefined, data.kodeRekening || travel.budgetCode)
+                : data.untukPembayaran
+            );
+          }
           if (data.useManualNominal !== undefined) setUseManualNominal(data.useManualNominal);
           if (data.manualNominal !== undefined) setManualNominal(data.manualNominal);
           if (data.signLocationDate !== undefined) setSignLocationDate(data.signLocationDate);
@@ -231,6 +282,8 @@ export default function DocumentKwitansi({ travel, employees }: DocumentKwitansi
           if (data.bendaharaNip !== undefined) setBendaharaNip(data.bendaharaNip);
           if (data.docFontFamily !== undefined) setDocFontFamily(data.docFontFamily);
           if (data.docFontSize !== undefined) setDocFontSize(data.docFontSize);
+          if (data.showOuterBorder !== undefined) setShowOuterBorder(Boolean(data.showOuterBorder));
+          if (data.untukPembayaranAlign !== undefined) setUntukPembayaranAlign(data.untukPembayaranAlign);
           return;
         } catch (e) {
           console.error("Failed parsing cached Kwitansi", e);
@@ -305,6 +358,8 @@ export default function DocumentKwitansi({ travel, employees }: DocumentKwitansi
       bendaharaNip,
       docFontFamily,
       docFontSize,
+      showOuterBorder,
+      untukPembayaranAlign,
     };
     localStorage.setItem(cacheKey, JSON.stringify(data));
   }, [
@@ -331,6 +386,8 @@ export default function DocumentKwitansi({ travel, employees }: DocumentKwitansi
     bendaharaNip,
     docFontFamily,
     docFontSize,
+    showOuterBorder,
+    untukPembayaranAlign,
   ]);
 
   const handleSyncFromTandaTerima = () => {
@@ -365,7 +422,7 @@ export default function DocumentKwitansi({ travel, employees }: DocumentKwitansi
     const printWindow = window.open("", "", "height=900,width=800");
     if (printWindow) {
       printWindow.document.write(`
-        <html>
+        <html lang="id">
           <head>
             <title>Kwitansi - ${travel.notaNumber.replace(/\//g, "_")}</title>
             <style>
@@ -381,19 +438,21 @@ export default function DocumentKwitansi({ travel, employees }: DocumentKwitansi
               }
               #kwitansi-sheet {
                 width: 100%;
-                border: 1.2px solid #000;
-                padding: 28px 34px 36px 34px;
+                border: ${showOuterBorder ? "1.2px solid #000" : "none"};
+                padding: ${showOuterBorder ? "24px 30px 30px 30px" : "2px 4px"};
                 background: #fff;
                 color: #000;
               }
               table { width: 100%; border-collapse: collapse; }
               td { vertical-align: top; color: #000; font-family: ${fontStack}; font-size: ${docFontSize}; }
+              .text-justify { text-align: justify !important; text-align-last: left !important; overflow-wrap: break-word; word-spacing: normal; }
+              .text-left { text-align: left !important; }
               .kwitansi-title {
                 text-align: center;
                 text-decoration: underline;
                 font-size: 14pt;
                 letter-spacing: 0.5px;
-                margin: 12px 0 12px 0;
+                margin: 10px 0 12px 0;
                 font-weight: normal;
               }
               .terbilang-row-wrap {
@@ -428,7 +487,7 @@ export default function DocumentKwitansi({ travel, employees }: DocumentKwitansi
               .right-date-header {
                 width: 40%;
                 text-align: center;
-                padding-top: 26px;
+                padding-top: 24px;
               }
               .sig-grid {
                 width: 100%;
@@ -439,12 +498,12 @@ export default function DocumentKwitansi({ travel, employees }: DocumentKwitansi
                 text-align: center;
                 padding: 4px 12px;
               }
-              .sig-space { height: 58px; }
+              .sig-space { height: 52px; }
               .sig-name { text-decoration: underline; }
               .bold-italic { font-weight: bold; font-style: italic; }
               .print-hidden { display: none !important; }
               @media print {
-                @page { size: A4 portrait; margin: 1.2cm 1.4cm; }
+                @page { size: A4 portrait; margin: 1.4cm 1.6cm; }
                 body { margin: 0; padding: 0; }
               }
             </style>
@@ -627,11 +686,37 @@ export default function DocumentKwitansi({ travel, employees }: DocumentKwitansi
             </div>
 
             <div className="md:col-span-3">
-              <label className="text-[10px] font-bold text-slate-500 uppercase block mb-1">Untuk Pembayaran</label>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                <label className="text-[10px] font-bold text-slate-500 uppercase">Untuk Pembayaran</label>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setUntukPembayaran(prev => cleanSentenceSpacing(prev))}
+                    className="text-[10px] font-bold px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 hover:bg-indigo-100 cursor-pointer"
+                  >
+                    Rapikan Spasi
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setUntukPembayaran(buildDefaultUntukPembayaran("biasa"))}
+                    className="text-[10px] font-bold px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-100 cursor-pointer"
+                  >
+                    Format: Perjadin Biasa-...
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setUntukPembayaran(buildDefaultUntukPembayaran("dalam_kota"))}
+                    className="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 cursor-pointer"
+                  >
+                    Format: Dalam Kota-...
+                  </button>
+                </div>
+              </div>
               <textarea
-                rows={2}
+                rows={3}
                 value={untukPembayaran}
                 onChange={(e) => setUntukPembayaran(e.target.value)}
+                onBlur={(e) => setUntukPembayaran(cleanSentenceSpacing(e.target.value))}
                 className="w-full bg-white border border-slate-300 rounded-lg px-3 py-1.5 text-xs"
               />
             </div>
@@ -776,7 +861,7 @@ export default function DocumentKwitansi({ travel, employees }: DocumentKwitansi
               />
             </div>
 
-            <div className="md:col-span-2 grid grid-cols-2 gap-3 pt-2 border-t border-slate-100">
+            <div className="md:col-span-2 grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-slate-100">
               <div>
                 <label className="text-[10px] font-bold text-slate-500 uppercase block mb-1">Jenis Huruf</label>
                 <select
@@ -799,6 +884,28 @@ export default function DocumentKwitansi({ travel, employees }: DocumentKwitansi
                   <option value="12pt">12pt (Standar)</option>
                   <option value="10pt">10pt (Kompak)</option>
                 </select>
+              </div>
+              <div>
+                <label className="text-[10px] font-bold text-slate-500 uppercase block mb-1">Perataan Untuk Pembayaran</label>
+                <select
+                  value={untukPembayaranAlign}
+                  onChange={(e) => setUntukPembayaranAlign(e.target.value as "justify" | "left")}
+                  className="w-full border border-slate-300 rounded px-2.5 py-1.5 text-xs bg-slate-50"
+                >
+                  <option value="justify">Rata Kanan-Kiri (Justify)</option>
+                  <option value="left">Rata Kiri (Rapat Normal)</option>
+                </select>
+              </div>
+              <div className="sm:col-span-3 pt-1">
+                <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-600 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={showOuterBorder}
+                    onChange={(e) => setShowOuterBorder(e.target.checked)}
+                    className="rounded text-blue-600"
+                  />
+                  <span>Tampilkan garis bingkai luar kwitansi (opsional)</span>
+                </label>
               </div>
             </div>
           </div>
@@ -863,21 +970,22 @@ export default function DocumentKwitansi({ travel, employees }: DocumentKwitansi
           style={isPrintMode ? {
             width: "210mm",
             minHeight: "297mm",
-            padding: "14mm 15mm",
+            padding: "14mm 16mm",
             boxSizing: "border-box",
             transform: zoomScale !== 100 ? `scale(${zoomScale / 100})` : undefined,
             transformOrigin: "top center",
           } : {
-            width: "760px",
-            padding: "28px",
+            width: "794px",
+            padding: "42px 48px",
             boxSizing: "border-box",
           }}
         >
           <div
             id="kwitansi-printable"
+            lang="id"
             style={{
-              border: "1.2px solid #000",
-              padding: "28px 34px 36px 34px",
+              border: showOuterBorder ? "1.2px solid #000" : "none",
+              padding: showOuterBorder ? "24px 30px 30px 30px" : "0",
               fontFamily: docFontFamily === "Arial" ? "Arial, 'Helvetica Neue', Helvetica, sans-serif" : '"Times New Roman", Times, serif',
               fontSize: docFontSize,
               lineHeight: 1.35,
@@ -889,7 +997,7 @@ export default function DocumentKwitansi({ travel, employees }: DocumentKwitansi
             <table style={{ width: "100%", borderCollapse: "collapse" }}>
               <tbody>
                 <tr>
-                  <td style={{ width: "128px", verticalAlign: "top", paddingBottom: "2px" }}>Tahun Anggaran</td>
+                  <td style={{ width: "130px", verticalAlign: "top", paddingBottom: "2px" }}>Tahun Anggaran</td>
                   <td style={{ width: "14px", verticalAlign: "top", textAlign: "center" }}>:</td>
                   <td style={{ verticalAlign: "top", paddingRight: "14px" }}>{tahunAnggaran}</td>
                   <td style={{ width: "74px", verticalAlign: "top" }}>BK Umum</td>
@@ -927,7 +1035,7 @@ export default function DocumentKwitansi({ travel, employees }: DocumentKwitansi
                 textDecoration: "underline",
                 fontSize: "14pt",
                 letterSpacing: "0.5px",
-                margin: "12px 0 12px 0",
+                margin: "10px 0 12px 0",
                 fontWeight: "normal",
               }}
             >
@@ -938,7 +1046,7 @@ export default function DocumentKwitansi({ travel, employees }: DocumentKwitansi
             <table style={{ width: "100%", borderCollapse: "collapse" }}>
               <tbody>
                 <tr>
-                  <td style={{ width: "136px", verticalAlign: "top", paddingBottom: "4px" }}>Sudah Terima Dari</td>
+                  <td style={{ width: "130px", verticalAlign: "top", paddingBottom: "4px" }}>Sudah Terima Dari</td>
                   <td style={{ width: "14px", verticalAlign: "top", textAlign: "center" }}>:</td>
                   <td style={{ verticalAlign: "top", paddingBottom: "4px" }}>{sudahTerimaDari}</td>
                 </tr>
@@ -955,7 +1063,19 @@ export default function DocumentKwitansi({ travel, employees }: DocumentKwitansi
                 <tr>
                   <td style={{ verticalAlign: "top", paddingBottom: "4px" }}>Untuk Pembayaran</td>
                   <td style={{ verticalAlign: "top", textAlign: "center" }}>:</td>
-                  <td style={{ verticalAlign: "top", textAlign: "left", paddingBottom: "4px" }}>{untukPembayaran}</td>
+                  <td
+                    className={untukPembayaranAlign === "justify" ? "text-justify" : "text-left"}
+                    style={{
+                      verticalAlign: "top",
+                      textAlign: untukPembayaranAlign,
+                      textAlignLast: "left",
+                      overflowWrap: "break-word",
+                      wordSpacing: "normal",
+                      paddingBottom: "4px",
+                    }}
+                  >
+                    {renderCleanJustifiedText(untukPembayaran)}
+                  </td>
                 </tr>
               </tbody>
             </table>
@@ -1001,7 +1121,7 @@ export default function DocumentKwitansi({ travel, employees }: DocumentKwitansi
                 </div>
               </div>
 
-              <div className="right-date-header" style={{ width: "40%", textAlign: "center", paddingTop: "26px" }}>
+              <div className="right-date-header" style={{ width: "40%", textAlign: "center", paddingTop: "24px" }}>
                 <div style={{ whiteSpace: "pre-wrap" }}>{signLocationDate}</div>
               </div>
             </div>
@@ -1014,7 +1134,7 @@ export default function DocumentKwitansi({ travel, employees }: DocumentKwitansi
                   <td className="sig-cell" style={{ width: "50%", textAlign: "center", padding: "2px 10px" }}>
                     <div>Mengetahui,</div>
                     <div>PPTK</div>
-                    <div className="sig-space" style={{ height: "58px" }}></div>
+                    <div className="sig-space" style={{ height: "52px" }}></div>
                     <div className="sig-name" style={{ textDecoration: "underline" }}>{pptkName}</div>
                     <div>NIP. {pptkNip}</div>
                   </td>
@@ -1023,7 +1143,7 @@ export default function DocumentKwitansi({ travel, employees }: DocumentKwitansi
                   <td className="sig-cell" style={{ width: "50%", textAlign: "center", padding: "2px 10px" }}>
                     <div>Tanda terima uang,</div>
                     <div style={{ height: "16px" }}></div>
-                    <div className="sig-space" style={{ height: "58px" }}></div>
+                    <div className="sig-space" style={{ height: "52px" }}></div>
                     <div className="sig-name" style={{ textDecoration: "underline" }}>{penerimaName}</div>
                     <div>{penerimaNip && penerimaNip !== "-" ? `NIP. ${penerimaNip}` : ""}</div>
                   </td>
@@ -1031,19 +1151,19 @@ export default function DocumentKwitansi({ travel, employees }: DocumentKwitansi
 
                 <tr>
                   {/* Row 2 Left: Pengguna Anggaran */}
-                  <td className="sig-cell" style={{ width: "50%", textAlign: "center", padding: "18px 10px 4px 10px" }}>
+                  <td className="sig-cell" style={{ width: "50%", textAlign: "center", padding: "14px 10px 4px 10px" }}>
                     <div>Setuju dibayar :</div>
                     <div>Pengguna Anggaran</div>
-                    <div className="sig-space" style={{ height: "58px" }}></div>
+                    <div className="sig-space" style={{ height: "52px" }}></div>
                     <div className="sig-name" style={{ textDecoration: "underline" }}>{paName}</div>
                     <div>NIP. {paNip}</div>
                   </td>
 
                   {/* Row 2 Right: Bendahara Pengeluaran */}
-                  <td className="sig-cell" style={{ width: "50%", textAlign: "center", padding: "18px 10px 4px 10px" }}>
+                  <td className="sig-cell" style={{ width: "50%", textAlign: "center", padding: "14px 10px 4px 10px" }}>
                     <div>Lunas dibayar :</div>
                     <div>Bendahara Pengeluaran,</div>
-                    <div className="sig-space" style={{ height: "58px" }}></div>
+                    <div className="sig-space" style={{ height: "52px" }}></div>
                     <div className="sig-name" style={{ textDecoration: "underline" }}>{bendaharaName}</div>
                     <div>NIP. {bendaharaNip}</div>
                   </td>

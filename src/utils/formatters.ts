@@ -252,3 +252,22 @@ export const formatNipLabel = (nip?: string): string => {
   if (!nip || nip === "-") return "-";
   return `NIP ${nip.trim()}`;
 };
+
+/**
+ * Normalizes sentence spacing and punctuation (commas, abbreviations, newlines)
+ * so justified paragraphs wrap cleanly without stretched inter-word gaps.
+ */
+export const cleanSentenceSpacing = (str?: string): string => {
+  if (!str || typeof str !== "string") return "";
+  let res = str;
+  // Ensure single space after commas if missing (e.g. "DISDIK,DISPORA" -> "DISDIK, DISPORA")
+  res = res.replace(/,([A-Za-z0-9])/g, ", $1");
+  // Ensure space after common Indonesian abbreviations (e.g. "KEC.MUARA" -> "KEC. MUARA")
+  res = res.replace(/(KEC|DESA|KEL|KAB|PROV|NO|LHP)\.([A-Za-z])/gi, "$1. $2");
+  // Ensure space after period followed by capital letter (e.g. "Selatan.Pada" -> "Selatan. Pada")
+  res = res.replace(/([a-z0-9])\.([A-Z])/g, "$1. $2");
+  // Normalize line breaks and multiple spaces into single space
+  res = res.replace(/[\r\n\t ]+/g, " ");
+  return res.trim();
+};
+
