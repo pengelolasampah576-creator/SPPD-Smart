@@ -1141,7 +1141,7 @@ export default function DocumentKwitansi({ travel, employees }: DocumentKwitansi
 
                   {/* Row 1 Right: Penerima Uang */}
                   <td className="sig-cell" style={{ width: "50%", textAlign: "center", padding: "2px 10px" }}>
-                    <div>Tanda terima uang,</div>
+                    <div>Tanda terima,</div>
                     <div style={{ height: "16px" }}></div>
                     <div className="sig-space" style={{ height: "52px" }}></div>
                     <div className="sig-name" style={{ textDecoration: "underline" }}>{penerimaName}</div>
